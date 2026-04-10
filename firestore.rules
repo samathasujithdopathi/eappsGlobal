@@ -1,0 +1,93 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    
+    function hasRole(role) {
+      return isAuthenticated() && getUserData().role == role;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && (
+        hasRole('admin') || 
+        (request.auth.token.email == "samathasujithdopathi@gmail.com" && request.auth.token.email_verified == true)
+      );
+    }
+    
+    function isManager() {
+      return hasRole('manager') || isAdmin();
+    }
+    
+    function isEmployee() {
+      return hasRole('employee') || isManager();
+    }
+    
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+             data.uid is string &&
+             data.email is string &&
+             data.role in ['customer', 'employee', 'manager', 'admin'] &&
+             data.createdAt is string;
+    }
+    
+    function isValidOrder(data) {
+      return data.keys().hasAll(['customerId', 'serviceType', 'status', 'createdAt', 'updatedAt']) &&
+             data.customerId is string &&
+             data.serviceType in ['Digital Marketing', 'AI Automation', 'SaaS'] &&
+             data.status in ['pending', 'in-progress', 'review', 'approved', 'completed'] &&
+             data.createdAt is string &&
+             data.updatedAt is string;
+    }
+    
+    function isValidTask(data) {
+      return data.keys().hasAll(['orderId', 'assignedTo', 'assignedBy', 'status', 'createdAt', 'updatedAt']) &&
+             data.orderId is string &&
+             data.assignedTo is string &&
+             data.assignedBy is string &&
+             data.status in ['pending', 'in-progress', 'review', 'approved', 'rejected'] &&
+             data.createdAt is string &&
+             data.updatedAt is string;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+    
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidUser(request.resource.data) && (isOwner(userId) || isAdmin());
+      allow update: if isAuthenticated() && isValidUser(request.resource.data) && (isOwner(userId) || isAdmin());
+    }
+    
+    match /orders/{orderId} {
+      allow read: if isAuthenticated() && (resource.data.customerId == request.auth.uid || isEmployee());
+      allow create: if isAuthenticated() && isValidOrder(request.resource.data) && (request.resource.data.customerId == request.auth.uid || isManager());
+      allow update: if isAuthenticated() && isValidOrder(request.resource.data) && (resource.data.customerId == request.auth.uid || isEmployee());
+    }
+    
+    match /tasks/{taskId} {
+      allow read: if isAuthenticated() && (resource.data.assignedTo == request.auth.uid || isManager());
+      allow create: if isManager() && isValidTask(request.resource.data);
+      allow update: if isAuthenticated() && isValidTask(request.resource.data) && (resource.data.assignedTo == request.auth.uid || isManager());
+    }
+  }
+}
